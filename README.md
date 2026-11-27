@@ -1,0 +1,229 @@
+# Parking Slot Detection System
+
+Detect empty and occupied parking slots in a bike parking lot using image processing. Manage slot state, track vehicles with entry/exit times via a REST API or CLI.
+
+## Setup
+
+```bash
+cd parking-slot-detection
+uv venv
+source .venv/bin/activate
+UV_HTTP_TIMEOUT=120 uv pip install opencv-python numpy flask
+```
+
+## Quick Start
+
+### 1. Place your parking lot image
+
+Put your overhead/top-down parking lot image as `parking-lane.jpg` in the project root.
+
+### 2. Configure parking slots
+
+Open the image in an interactive GUI to mark each parking slot:
+
+```bash
+python main.py configure
+```
+
+- **Click 4 corners** of each slot in order: top-left, top-right, bottom-right, bottom-left
+- After 4 clicks the slot is saved with an ID
+- **`u`** — undo last saved slot
+- **`r`** — reset current (incomplete) clicks
+- **`s`** — save to `slots.json` and quit
+- **`q`** — quit without saving
+
+### 3. Initialize the database
+
+```bash
+python main.py init
+```
+
+This loads `slots.json` into an SQLite database (`parking.db`) with all slots set to empty.
+
+### 4. Use the system
+
+**Auto-detect from image:**
+
+```bash
+python main.py detect
+```
+
+Runs edge-detection analysis on `parking-lane.jpg` and updates the database.
+
+**Park a vehicle (requires vehicle number):**
+
+```bash
+python main.py park 3 MH-12-AB-1234
+# Output: MH-12-AB-1234 Parked Successfully at Slot 3
+```
+
+**Free a slot (logs exit time automatically):**
+
+```bash
+python main.py free 3
+# Output: MH-12-AB-1234 exited from Slot 3
+```
+
+**Check status:**
+
+```bash
+python main.py status
+```
+
+**View parking logs (entry/exit history):**
+
+```bash
+python main.py logs
+```
+
+```
+ID    Slot   Vehicle         Entry Time             Exit Time
+----------------------------------------------------------------------
+3     10     DL-05-CD-9999   2026-03-06T15:45:15    -- still parked --
+2     7      KA-01-XY-5678   2026-03-06T15:45:04    2026-03-06T15:45:23
+1     3      MH-12-AB-1234   2026-03-06T15:45:04    -- still parked --
+```
+
+**Visualize current state:**
+
+```bash
+python main.py visualize
+```
+
+Opens a GUI window — green = empty, red = occupied. Press any key to close.
+
+## REST API
+
+Start the server:
+
+```bash
+python main.py serve
+```
+
+Runs on `http://localhost:5000`.
+
+### Endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/slots` | GET | All slots with status and vehicle info |
+| `/slots/empty` | GET | Empty slot IDs and count |
+| `/slots/<id>` | GET | Single slot status |
+| `/slots/<id>/park` | POST | Park a vehicle (requires `vehicle_number` in JSON body) |
+| `/slots/<id>/free` | POST | Free a slot (records exit time) |
+| `/visualize` | GET | Returns annotated JPG image |
+| `/logs` | GET | Full parking history with entry/exit times |
+| `/logs/active` | GET | Currently parked vehicles only |
+
+### Examples
+
+```bash
+# Get empty slots
+curl http://localhost:5000/slots/empty
+
+# Park a vehicle in slot 5
+curl -X POST http://localhost:5000/slots/5/park \
+  -H "Content-Type: application/json" \
+  -d '{"vehicle_number": "MH-14-ZZ-4567"}'
+
+# Free slot 5
+curl -X POST http://localhost:5000/slots/5/free
+
+# View all parking logs
+curl http://localhost:5000/logs
+
+# View currently parked vehicles
+curl http://localhost:5000/logs/active
+
+# Download annotated image
+curl http://localhost:5000/visualize -o status.jpg
+```
+
+### Sample Responses
+
+**POST /slots/5/park**
+```json
+{
+  "message": "MH-14-ZZ-4567 Parked Successfully at Slot 5",
+  "slot_id": 5,
+  "vehicle_number": "MH-14-ZZ-4567",
+  "status": "occupied"
+}
+```
+
+**GET /logs/active**
+```json
+{
+  "count": 2,
+  "active": [
+    {
+      "id": 1,
+      "slot_id": 3,
+      "vehicle_number": "MH-12-AB-1234",
+      "entry_time": "2026-03-06T15:45:04.200165"
+    }
+  ]
+}
+```
+
+## CLI Reference
+
+| Command | Description |
+|---|---|
+| `python main.py configure` | Mark slots on `parking-lane.jpg` interactively |
+| `python main.py init` | Initialize database from `slots.json` |
+| `python main.py detect` | Auto-detect occupancy from image and update DB |
+| `python main.py status` | Print current empty/occupied from DB |
+| `python main.py park <id> <vehicle>` | Park a vehicle at a slot |
+| `python main.py free <id>` | Free a slot (logs exit time) |
+| `python main.py logs` | View all parking entry/exit history |
+| `python main.py visualize` | Open GUI window with current lot status |
+| `python main.py serve` | Start the Flask API server |
+
+## Project Structure
+
+```
+parking-slot-detection/
+├── main.py                # CLI entry point
+├── app.py                 # Flask REST API
+├── db.py                  # SQLite database layer (slots + parking logs)
+├── detector.py            # Image-based occupancy detection
+├── configure_slots.py     # Interactive slot marking GUI
+├── visualize.py           # GUI visualization of current state
+├── generate_sample.py     # Generate synthetic test image
+├── parking-lane.jpg       # Your parking lot reference image
+├── slots.json             # Slot coordinates (generated by configure)
+└── parking.db             # SQLite database (generated by init)
+```
+
+## Database Schema
+
+**slots** — current state of each parking slot
+
+| Column | Type | Description |
+|---|---|---|
+| id | INTEGER | Slot ID (primary key) |
+| status | TEXT | `empty` or `occupied` |
+| vehicle_number | TEXT | Vehicle plate (null if empty) |
+| points | TEXT | JSON coordinates of slot corners |
+
+**parking_log** — entry/exit history for all vehicles
+
+| Column | Type | Description |
+|---|---|---|
+| id | INTEGER | Log entry ID (auto-increment) |
+| slot_id | INTEGER | Which slot was used |
+| vehicle_number | TEXT | Vehicle plate number |
+| entry_time | TEXT | ISO timestamp when parked |
+| exit_time | TEXT | ISO timestamp when freed (null if still parked) |
+
+## Configuration
+
+| Environment Variable | Default | Description |
+|---|---|---|
+| `SLOTS_FILE` | `slots.json` | Path to slot coordinates file |
+| `DETECTION_THRESHOLD` | `5` | Edge density threshold (lower = stricter) |
+
+## How Detection Works
+
+Each configured slot region is extracted using a perspective transform. Canny edge detection measures the edge density within each slot. Empty slots (bare ground) have very low edge density, while occupied slots (bikes) have significantly higher density. The threshold separates the two.
